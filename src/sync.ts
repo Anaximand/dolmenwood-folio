@@ -1,12 +1,14 @@
-import {roomStorage,RoomFullError,type RoomApi} from './pages.ts'
+import {device,type DeviceApi} from './pages.ts'
 import {validate,type Sheet,type Mode} from './rules.ts'
 export type Entry={id:string,owner:string,label:string,rev:number,data:Sheet}
-type Room={gm:boolean,mode:Mode,sheets:Entry[],usedBytes?:number,unreadable?:number}
+type Room={gm:boolean,mode:Mode,sheets:Entry[],legacyCount?:number,unreadable?:number}
 export type Identity={room:string,player:string,name:string,role:'GM'|'PLAYER'}
-export function connect(identity:Identity,refresh:()=>void,denied:()=>void,api?:RoomApi){
+export function connect(identity:Identity,refresh:()=>void,denied:()=>void,api?:DeviceApi){
   const user={...identity}
-  const storage=api?roomStorage(api,user):undefined
-  let unsubscribe:(()=>void)|undefined
+  const storage=api?device(api,user,enqueue,text=>{
+    state.backup=text
+    refresh()
+  }):undefined
   let socket:WebSocket|undefined
   let stopped=false, online=false
   // Keep slow decompression from delivering an older roster after a newer one.
@@ -19,7 +21,7 @@ export function connect(identity:Identity,refresh:()=>void,denied:()=>void,api?:
       if(stopped)return
       sent=undefined
       state.busy=false
-      retryAfterEdit=err instanceof RoomFullError
+      retryAfterEdit=!!storage
       state.error=err instanceof Error?err.message:'Could not access room storage.'
       refresh()
     })
@@ -27,7 +29,7 @@ export function connect(identity:Identity,refresh:()=>void,denied:()=>void,api?:
   let pending:Entry|undefined, sent:Entry|undefined
   let timeout:number
   const state={
-    roster:undefined as Room|undefined,selected:'',error:'',busy:false,
+    roster:undefined as Room|undefined,selected:'',error:'',backup:api?'Checking for GM…':'',busy:false,
     rename(name:string){
       if(user.name===name)return
       user.name=name
@@ -36,7 +38,7 @@ export function connect(identity:Identity,refresh:()=>void,denied:()=>void,api?:
     get sheet(){return pending??state.roster?.sheets.find(e=>e.id===state.selected)},
     get switching(){return state.busy&&!sent},
     get dirty(){return !!pending},
-    get status(){return !online?'Reconnecting…':pending?'Unsaved changes':state.busy?'Saving…':'Synced'},
+    get status(){return state.error?'Check save status':!online?(storage?'Opening local sheets…':'Reconnecting…'):pending?'Unsaved changes':state.busy?'Saving…':storage?'Saved locally':'Synced'},
     select(id:string){if(!pending&&!state.busy){state.selected=id;state.error='';refresh()}},
     edit(patch:Partial<Sheet>){
       const entry=state.sheet
@@ -44,7 +46,8 @@ export function connect(identity:Identity,refresh:()=>void,denied:()=>void,api?:
       if(retryAfterEdit){state.error='';retryAfterEdit=false}
       pending={...entry,data:{...entry.data,...patch}}
       clearTimeout(timeout)
-      timeout=window.setTimeout(flush,250)
+      if(storage)flush()
+      else timeout=window.setTimeout(flush,250)
       refresh()
     },
     discard(){
@@ -60,11 +63,14 @@ export function connect(identity:Identity,refresh:()=>void,denied:()=>void,api?:
       const raw=JSON.stringify(message)
       if(new Blob([raw]).size>500000){state.error='Sheet too large. Reduce to under 500 KB.';refresh();return}
       state.busy=true
-      if(storage)enqueue(()=>storage.write(message))
+      if(storage){
+        if(!state.roster?.gm)state.backup='GM backup pending'
+        enqueue(()=>storage.write(message))
+      }
       else socket?.send(raw)
       refresh()
     },
-    stop(){stopped=true;clearTimeout(timeout);unsubscribe?.();socket?.close()}
+    stop(){stopped=true;clearTimeout(timeout);storage?.stop();socket?.close()}
   }
   function choose(){
     if(!pending&&!state.roster?.sheets.some(e=>e.id===state.selected))
@@ -106,15 +112,15 @@ export function connect(identity:Identity,refresh:()=>void,denied:()=>void,api?:
   }
   function start(){
     if(stopped)return
-    if(api&&storage){
-      let updated=false
-      unsubscribe=api.onMetadataChange(data=>{
-        updated=true
-        enqueue(()=>storage.snapshot(data))
+    if(storage){
+      storage.start().then(roster=>{
+        if(roster)receive(roster)
+      }).catch(()=>{
+        if(stopped)return
+        storage.stop()
+        state.error='Unable to open local sheets. Allow site storage for this extension and reopen it.'
+        refresh()
       })
-      api.getMetadata().then(data=>{
-        if(!updated)enqueue(()=>storage.snapshot(data))
-      }).catch(()=>{if(!updated&&!stopped)denied()})
       return
     }
     socket=new WebSocket(location.origin.replace(/^http/,'ws')+'/sync')

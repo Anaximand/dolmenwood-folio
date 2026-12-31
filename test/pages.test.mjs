@@ -2,8 +2,10 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
 import {pagesManifest} from '../scripts/pages.mjs'
-import {connect} from '../src/sync.ts'
-import {roomStorage} from '../src/pages.ts'
+import {library} from '../src/pages.ts'
+import {localWrite,reconcile} from '../src/vault.ts'
+import {relay} from '../src/relay.ts'
+import {encodeSheet} from '../src/compact.ts'
 import {blank} from '../src/rules.ts'
 
 test('manifest keeps the project path for icons and the action',()=>{
@@ -16,6 +18,7 @@ test('manifest keeps the project path for icons and the action',()=>{
     assert.equal(result.action.title,result.name)
     assert.equal(result.action.popover,base+'/')
     assert.equal(result.action.icon,base+'/icon.svg')
+    assert.equal(result.background_url,base+'/background.html')
     assert.equal(result.icon,result.action.icon)
   }
   assert.equal(original.action.popover,'/')
@@ -35,47 +38,6 @@ function mockRoom(){
 const a={room:'room',player:'one',role:'PLAYER',name:'A'}
 const b={...a,player:'two',name:'B'}
 const gm={...a,player:'gm',role:'GM'}
-test('Pages room storage filters sheets, supports GM changes and guards capacity',async()=>{
-  const api=mockRoom()
-  const [first,second,ref]=[a,b,gm].map(user=>roomStorage(api,user))
-  const {created}=await first.write({type:'create',data:blank()})
-  await second.write({type:'create',data:blank()})
-  assert.equal((await ref.snapshot(api.data)).sheets.length,2)
-  assert.equal((await first.snapshot(api.data)).sheets.length,1)
-  const save={type:'save',id:created,rev:1,data:{...blank(),hp:6}}
-  await assert.rejects(second.write(save))
-  await ref.write(save)
-  await assert.rejects(first.write(save))
-  assert.equal((await first.snapshot(api.data)).sheets[0].data.hp,6)
-  await assert.rejects(first.write({type:'mode',mode:'Basic'}))
-  await ref.write({type:'mode',mode:'Basic'})
-  assert.equal((await second.snapshot(api.data)).mode,'Basic')
-  await first.write({...save,rev:2,data:{...blank(),notes:'a'.repeat(16000)}})
-  assert.equal((await first.snapshot(api.data)).sheets[0].data.notes.length,16000)
-  api.data.other='a'.repeat(15900)
-  await assert.rejects(first.write({...save,rev:3}),/storage full/)
-  api.data.other=1
-  await first.write({type:'delete',rev:3,id:created})
-  assert.equal((await first.snapshot(api.data)).sheets.length,0)
-  assert.equal(api.data.other,1)
-})
-test('Pages session opens without WebSockets and propagates changes',async()=>{
-  const api=mockRoom()
-  const open=id=>connect(id,()=>{},()=>assert.fail(),api)
-  const player=open(a),ref=open(gm)
-  const tick=()=>new Promise(resolve=>setImmediate(resolve))
-  await tick()
-  player.send({type:'create',data:blank()})
-  await tick()
-  assert.equal(ref.sheet.id,player.sheet.id)
-  assert.equal(player.busy,false)
-  ref.send({type:'mode',mode:'Weight'})
-  await tick()
-  assert.equal(player.roster.mode,'Weight')
-  player.stop();ref.stop()
-  assert.equal(api.listeners.size,0)
-})
-
 function example(count){
   const sheet=blank()
   sheet.items=Array.from({length:count},(_,i)=>({
@@ -84,85 +46,145 @@ function example(count){
   }))
   return sheet
 }
-test('legacy sheets migrate individually with stable short IDs, ownership and revision',async()=>{
-  const api=mockRoom()
-  const key='com.dolmenwood.folio/test/sheet-old'
-  const original=example(20)
-  original.items[1].id='0'
-  const entry={id:'old',owner:a.player,label:a.name,rev:7,data:original}
-  api.data[key]=entry
-  const player=roomStorage(api,a),ref=roomStorage(api,gm)
-  const {created}=await player.write({type:'create',data:blank()})
-  assert.equal(api.data[key],entry)
-  const first=(await ref.snapshot(api.data)).sheets.find(e=>e.id==='old')
-  assert.equal(first.data.items[1].id,'0')
-  assert.equal(new Set(first.data.items.map(i=>i.id)).size,20)
-  assert.ok(first.data.items.every(i=>i.id.length<=2))
-  const fields=items=>items.map(({id,...rest})=>rest)
-  assert.deepEqual(fields(first.data.items),fields(original.items))
-  await ref.write({type:'save',id:first.id,rev:7,data:first.data})
-  assert.equal(api.data[key][0],1)
-  assert.equal(typeof api.data[key][4],'string')
-  const after=(await player.snapshot(api.data)).sheets
-  assert.ok(after.some(e=>e.id===created))
-  assert.deepEqual(after.find(e=>e.id==='old'),{...first,rev:8})
-  assert.ok(JSON.stringify(api.data[key]).length<JSON.stringify(entry).length/3)
-})
-test('all sheet fields and item properties survive compact storage and readable export',async()=>{
-  const api=mockRoom()
-  const s=example(7)
-  const locations=['Equipped','Backpack','Sack 1','Sack 2','Zero slots','Left behind','Equipped']
-  const types=['Gear','Arms','Treasure','cp','sp','gp','pp']
-  s.items=s.items.map((item,n)=>({...item,id:n.toString(36),place:locations[n],
-    category:types[n],qty:n+1,weight:0.125*n,slots:n%2,bundle:n+1,notes:'Łódź 🌲 '+n}))
-  for(const [k,v] of Object.entries(s)){
-    if(typeof v==='number')s[k]=14
-    if(typeof v==='string')s[k]='Zażółć gęślą jaźń 🌿 '+k
-    if(typeof v==='boolean')s[k]=true
+function memory(){
+  const rows=new Map()
+  return {actor:crypto.randomUUID(),
+    async list(){return structuredClone([...rows.values()])},
+    async update(id,fn){
+      const update=fn(structuredClone(rows.get(id)))
+      if(!update)return false
+      rows.set(id,structuredClone(update.row))
+      if(update.copy&&!rows.has(update.copy.id))rows.set(update.copy.id,structuredClone(update.copy))
+      return true
+    },close(){}
   }
-  Object.assign(s,{bags:['Backpack','Sack 1','Sack 2'],dropped:['Sack 2'],armour:'Medium',primes:['STR','CHA']})
-  await roomStorage(api,a).write({type:'create',data:s})
-  const loaded=(await roomStorage(api,a).snapshot(api.data)).sheets[0].data
-  assert.deepEqual(JSON.parse(JSON.stringify(loaded)),s)
+}
+const create=(vault,user,data=blank())=>localWrite(vault,user,{type:'create',data})
+const edit=(vault,user,row,hp)=>localWrite(vault,user,{type:'save',id:row.id,rev:row.rev,data:{...row.data,hp}})
+const get=async(db,id)=>(await db.list()).find(r=>r.id===id)
+
+test('import both room formats without deleting anything, then clean only verified copies as GM',async()=>{
+  const room=mockRoom(),prefix='com.dolmenwood.folio/test/sheet-'
+  const legacy=example(10),compact=example(20)
+  room.data[prefix+'first']={id:'first',owner:a.player,label:a.name,rev:4,data:legacy}
+  room.data[prefix+'second']=[1,b.player,b.name,7,await encodeSheet(compact)]
+  room.data[prefix+'bad']=[1,a.player,a.name,8,'invalid deflate']
+  const before=JSON.stringify(room.data)
+  const one=library(room,a,memory()),ref=library(room,gm,memory())
+  const player=await one.load(room.data)
+  assert.equal(player.sheets.length,1)
+  assert.equal(player.sheets[0].data.items.length,10)
+  assert.equal(player.unreadable,1)
+  const roster=await ref.load(room.data)
+  assert.deepEqual(roster.sheets[1].data,compact)
+  assert.equal(roster.legacyCount,2)
+  assert.equal(JSON.stringify(room.data),before)
+  await assert.rejects(one.write({type:'cleanup'}))
+  await assert.rejects(one.write({type:'mode',mode:'Basic'}))
+  await ref.write({type:'mode',mode:'Basic'})
+  assert.equal((await one.load(room.data)).mode,'Basic')
+  await ref.write({type:'cleanup'})
+  assert.equal(room.data[prefix+'first'],undefined)
+  assert.equal(room.data[prefix+'second'],undefined)
+  assert.ok(room.data[prefix+'bad'])
+  assert.equal(room.data.other,1)
+  assert.equal((await ref.snapshot()).sheets.length,2)
 })
-test('unreadable sheets are isolated and never replaced on save',async()=>{
-  const api=mockRoom(),player=roomStorage(api,a)
-  const bad='com.dolmenwood.folio/test/sheet-bad'
-  api.data[bad]=[1,a.player,a.name,1,'bad deflate']
-  const result=await player.write({type:'create',data:blank()})
-  assert.equal(result.unreadable,1)
-  assert.equal(result.sheets.length,1)
-  await assert.rejects(player.write({type:'save',id:'bad',rev:1,data:blank()}))
-  assert.equal(api.data[bad][4],'bad deflate')
+
+test('autosave works beyond the room limit and old metadata cannot undo local edits or deletion',async()=>{
+  const room=mockRoom(),vault=memory(),lib=library(room,a,vault)
+  room.data['com.dolmenwood.folio/test/sheet-first']={id:'first',owner:a.player,label:a.name,rev:1,data:blank()}
+  const original=JSON.stringify(room.data)
+  const {sheets:[entry]}=await lib.load(room.data)
+  const data={...entry.data,notes:'🌲'.repeat(10000)}
+  const saved=await lib.write({type:'save',id:'first',rev:entry.rev,data})
+  assert.equal(saved.sheets[0].data.notes,data.notes)
+  assert.deepEqual((await lib.load(room.data)).sheets,saved.sheets)
+  await assert.rejects(lib.write({type:'save',id:'first',rev:entry.rev,data}))
+  await lib.write({type:'delete',id:'first',rev:saved.sheets[0].rev})
+  assert.equal((await lib.load(room.data)).sheets.length,0)
+  assert.equal(JSON.stringify(room.data),original)
 })
-test('a full room preserves the draft and retries after a smaller edit',async t=>{
-  const api=mockRoom()
-  await roomStorage(api,a).write({type:'create',data:blank()})
-  const original=JSON.stringify(api.data)
-  const oldWindow=globalThis.window
-  globalThis.window={setTimeout:fn=>setTimeout(fn,0)}
-  const session=connect(a,()=>{},()=>assert.fail(),api)
-  t.after(()=>{session.stop();globalThis.window=oldWindow})
-  async function until(predicate){
-    for(let i=0;i<200;i++){
-      if(predicate())return
-      await new Promise(resolve=>setTimeout(resolve,10))
+
+test('offline changes converge without dropping either revision or reviving deleted originals',async()=>{
+  const owner=memory(),ref=memory()
+  const id=await create(owner,a)
+  async function merge(from,to){
+    for(const row of await from.list())await to.update(row.id,old=>reconcile(old,row))
+  }
+  await merge(owner,ref)
+  await edit(owner,a,await get(owner,id),11)
+  await edit(ref,gm,await get(ref,id),22)
+  await merge(ref,owner)
+  await merge(owner,ref)
+  await merge(ref,owner)
+  for(const db of [owner,ref]){
+    const all=await db.list()
+    assert.equal(all.length,2)
+    assert.deepEqual(all.map(r=>r.data.hp).sort(),[11,22])
+    assert.match(all[1].data.name,/conflict copy/)
+  }
+  await localWrite(ref,gm,{type:'delete',id,rev:(await get(ref,id)).rev})
+  await merge(ref,owner)
+  assert.equal((await get(owner,id)).data,null)
+})
+
+function network(t){
+  const online=new Map(),wire=[]
+  t.after(()=>{for(const peer of online.values())peer.stop()})
+  async function join(user,db){
+    const who={id:user.player,role:user.role,connectionId:crypto.randomUUID()}
+    const state={who,status:'',stop(){worker.stop();online.delete(who.connectionId)}}
+    const api={
+      party:{async getPlayers(){return [...online.values()].map(peer=>peer.who).filter(p=>p!==who)}},
+      broadcast:{
+        onMessage(channel,fn){state.listener=fn;return ()=>{}},
+        async sendMessage(channel,data){
+          wire.push(JSON.stringify(data))
+          for(const peer of online.values())if(peer!==state)peer.listener({connectionId:who.connectionId,data:structuredClone(data)})
+        }
+      }
     }
-    assert.fail('Timed out waiting for storage')
+    const worker=await relay(api,user,db,()=>{},text=>state.status=text)
+    online.set(who.connectionId,state)
+    return Object.assign(state,worker,{stop(){worker.stop();online.delete(who.connectionId)}})
   }
-  await until(()=>session.sheet)
-  const notes=Array.from({length:1000},()=>crypto.randomUUID()).join(' ')
-  session.edit({notes})
-  await until(()=>session.error)
-  assert.match(session.error,/storage full/)
-  assert.equal(session.sheet.data.notes,notes)
-  assert.equal(JSON.stringify(api.data),original)
-  const shorter='A hidden door behind the well. '.repeat(60)
-  session.edit({notes:shorter})
-  await until(()=>!session.dirty&&!session.busy)
-  assert.equal(session.error,'')
-  assert.equal(session.sheet.data.notes,shorter)
-  const restored=await roomStorage(api,gm).snapshot(api.data)
-  assert.equal(restored.sheets[0].data.notes,shorter)
-  assert.equal(restored.usedBytes,Buffer.byteLength(JSON.stringify(api.data)))
+  return {join,wire}
+}
+async function until(test){
+  for(let i=0;i<300;i++){
+    if(await test())return
+    await new Promise(resolve=>setTimeout(resolve,10))
+  }
+  assert.fail('Timed out waiting for synchronization')
+}
+test('multi-chunk GM backups, offline GM change, fresh device recovery and deletion',async t=>{
+  const {join,wire}=network(t)
+  const one=memory(),two=memory(),ref=memory()
+  const journal='🌳'+Array.from({length:1500},()=>crypto.randomUUID()).join(' ')
+  const id=await create(one,a,{...example(20),notes:journal})
+  await create(two,b)
+  const first=await join(a,one)
+  await join(b,two)
+  const master=await join(gm,ref)
+  await until(async()=>first.status==='GM backup confirmed'&&(await ref.list()).length===2)
+  assert.equal((await get(ref,id)).data.notes,journal)
+  assert.equal((await two.list()).length,1)
+  assert.equal((await one.list()).length,1)
+  assert.ok(wire.every(raw=>Buffer.byteLength(raw)<16000))
+  assert.ok(wire.some(raw=>JSON.parse(raw).total>1))
+  first.stop()
+  await edit(ref,gm,await get(ref,id),17)
+  const fresh=memory()
+  const returning=await join(a,fresh)
+  await until(async()=>(await get(fresh,id))?.data.hp===17)
+  assert.equal((await fresh.list()).length,1)
+  const row=await get(fresh,id)
+  await edit(fresh,a,row,9)
+  returning.schedule()
+  await until(async()=>(await get(ref,id)).data.hp===9)
+  await localWrite(ref,gm,{type:'delete',id,rev:(await get(ref,id)).rev})
+  master.schedule()
+  await until(async()=>(await get(fresh,id)).data===null)
+  assert.equal((await two.list()).length,1)
 })

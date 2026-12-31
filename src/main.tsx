@@ -7,6 +7,7 @@ import {connect,type Identity} from './sync.ts'
 import './theme.css'
 
 const pages=import.meta.env.MODE==='pages'
+const background=pages&&location.pathname.endsWith('/background.html')
 function download(data:Sheet){
   const link=document.createElement('a')
   link.download=(data.name||'sheet')+'.json'
@@ -19,12 +20,13 @@ function App({identity}:{identity:Identity}){
   const [sync,setSync]=useState<ReturnType<typeof connect>>()
   const [,refresh]=useReducer(x=>x+1,0)
   const [remove,setRemove]=useState('')
+  const [cleanup,confirmCleanup]=useState(false)
   const [dark,toggle]=useState(()=>matchMedia('(prefers-color-scheme: dark)').matches)
   useEffect(()=>{
     const session=connect(identity,refresh,()=>{
       setSync(undefined)
       setError('Could not read the Owlbear room or player. Reopen the extension.')
-    },pages?OBR.room:undefined)
+    },pages?OBR:undefined)
     setSync(session)
     return session.stop
   },[identity.room,identity.player,identity.role])
@@ -34,6 +36,7 @@ function App({identity}:{identity:Identity}){
     OBR.theme.getTheme().then(t=>toggle(t.mode==='DARK'))
     return OBR.theme.onChange(t=>toggle(t.mode==='DARK'))
   },[])
+  if(background)return null
   const r=sync?.roster, entry=sync?.sheet
   const locked=sync?.dirty||sync?.busy
   function create(data:Sheet){
@@ -53,10 +56,11 @@ function App({identity}:{identity:Identity}){
       }}>Resize</button>}
       <small>{identity.name} · {identity.role==='GM'?'GM':'Player'}</small>
     </div>
-    {pages&&<p className="danger">Shared storage · Anyone with access to room metadata can read these sheets.</p>}
+    {pages&&r&&<small role="status">{sync?.backup} · {r.sheets.length} on this device</small>}
+    {sync?.error&&!r&&<p role="alert" className="danger">{sync.error}</p>}
     {error&&<p role="alert" className="danger">{error}</p>}
     {sync&&r&&<>
-      {r.usedBytes!==undefined&&<small>Room storage · {r.usedBytes.toLocaleString()} / 16,000 bytes including other extensions</small>}
+      {!!r.legacyCount&&<small> · {r.legacyCount} old room copies remain shared.</small>}
       {!!r.unreadable&&<p role="alert" className="danger">Unable to read {r.unreadable} saved sheet(s). Their data is unchanged.</p>}
       {sync.error&&<section role="alert">
         <p className="danger">{sync.error}</p>
@@ -78,6 +82,12 @@ function App({identity}:{identity:Identity}){
       </div>
       <details>
         <summary>Manage sheets{r.gm?' & room':''}</summary>
+        {pages&&<p>Sheets save in this browser. Sync uses unencrypted room broadcasts. Rejoin with the same Owlbear ID while your GM is online to recover backups. Export important sheets before clearing site data.</p>}
+        {r.gm&&!!r.legacyCount&&<section>
+          <p>Old room copies have been imported on this device. After players have synced and exported backups, remove those shared copies to free room space.</p>
+          {cleanup?<><button disabled={locked} onClick={()=>{sync.send({type:'cleanup'});confirmCleanup(false)}}>Remove {r.legacyCount} old room copies</button>
+            <button onClick={()=>confirmCleanup(false)}>Cancel</button></>:<button disabled={locked} onClick={()=>confirmCleanup(true)}>Free legacy room storage</button>}
+        </section>}
         <div className="line wrap">
           {entry&&<>
             <button disabled={locked} onClick={()=>create({...entry.data,name:entry.data.name+' copy'})}>Duplicate to my sheets</button>

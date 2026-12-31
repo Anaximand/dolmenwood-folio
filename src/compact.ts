@@ -62,10 +62,12 @@ export async function encodeSheet(sheet:Sheet){
   if(size<64||typeof CompressionStream==='undefined')return raw
   const stream=new Blob([json]).stream().pipeThrough(new CompressionStream('deflate'))
   const bytes=new Uint8Array(await new Response(stream).arrayBuffer())
-  // Only base64-encode data small enough to fit in the room. Keep compact
-  // arrays as-is if compression would cost more after base64 overhead.
-  if(bytes.length>12000||4*Math.ceil(bytes.length/3)+2>=size)return raw
-  return btoa(String.fromCharCode(...bytes))
+  // The relay splits large messages into packets. Avoid a single huge
+  // function call when converting the compressed payload to base64.
+  if(4*Math.ceil(bytes.length/3)+2>=size)return raw
+  let binary=''
+  for(let i=0;i<bytes.length;i+=8192)binary+=String.fromCharCode(...bytes.subarray(i,i+8192))
+  return btoa(binary)
 }
 
 async function inflate(encoded:string){
