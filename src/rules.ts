@@ -22,13 +22,18 @@ export function blank(){
 }
 export type Sheet = ReturnType<typeof blank>
 export const modifier = (n:number) => [4,6,9,13,16,18].filter(x=>n>=x).length-3
+export function itemSlots(item:Item){
+  if(item.place==='Zero slots')return 0
+  if(coins.some(c=>c===item.category))return Math.ceil(item.qty/100)
+  return Math.ceil(item.qty/item.bundle)*item.slots
+}
 export function totals(s:Sheet, mode:Mode){
   const used = Object.fromEntries(places.map(p=>[p,0]))
   const money = {cp:0,sp:0,gp:0,pp:0}
   let gear=0, arms=0, treasure=0, hasGear=false
   for(const i of s.items){
     const currency = coins.find(c=>c===i.category)
-    used[i.place] += i.place==='Zero slots' ? 0 : currency ? Math.ceil(i.qty/100) : Math.ceil(i.qty/i.bundle)*i.slots
+    used[i.place] += itemSlots(i)
     if(i.place==='Left behind'||s.dropped.includes(i.place)) continue
     if(currency){money[currency]+=i.qty; treasure+=i.qty}
     else if(i.category==='Treasure') treasure+=i.weight*i.qty
