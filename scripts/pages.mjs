@@ -4,7 +4,6 @@ export function pagesManifest(manifest,site){
   const root=new URL(site.replace(/\/+$/,'')+'/')
   const icon=new URL('icon.svg',root).href
   return {...manifest,icon,
-    description:'Dolmenwood character sheets, inventory and travel. Sheets are stored in shared room metadata.',
     action:{...manifest.action,icon,popover:root.href}}
 }
 

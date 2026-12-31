@@ -1,6 +1,6 @@
 {
   "name":"Dolmenwood Folio","version":"1.0.0","manifest_version":1,
-  "description":"Private character sheets, inventory and travel for Dolmenwood.",
+  "description":"Dolmenwood character sheets",
   "icon":"/icon.svg",
   "action":{"title":"Dolmenwood Folio","icon":"/icon.svg","popover":"/","width":960,"height":700}
 }

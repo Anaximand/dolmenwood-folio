@@ -12,6 +12,7 @@ test('manifest keeps the project path for icons and the action',()=>{
   for(const url of [base,base+'/']){
     const result=pagesManifest(original,url)
     assert.equal(result.name,'Dolmenwood Folio')
+    assert.equal(result.description,'Dolmenwood character sheets')
     assert.equal(result.action.title,result.name)
     assert.equal(result.action.popover,base+'/')
     assert.equal(result.action.icon,base+'/icon.svg')
