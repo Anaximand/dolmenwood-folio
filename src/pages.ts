@@ -11,7 +11,7 @@ const prefix='com.dolmenwood.folio/test/'
 const modeKey=prefix+'mode'
 const sheetKey=prefix+'sheet-'
 
-// GitHub Pages test mode. Metadata is shared with the whole room.
+// Keep the original key prefix for existing characters. Metadata is shared with the whole room.
 // Separate top-level keys let unrelated sheets be updated independently.
 export function roomStorage(api:RoomApi,user:Identity){
   const gm=user.role==='GM'
@@ -52,7 +52,7 @@ export function roomStorage(api:RoomApi,user:Identity){
     }else throw Error('Action unavailable')
     const next={...metadata,...patch}
     if(type!=='delete'&&new Blob([JSON.stringify(next)]).size>=16000)
-      throw Error('Room storage full. Export your draft and remove unused test sheets.')
+      throw Error('Room storage full. Export your draft and remove unused sheets.')
     await api.setMetadata(patch)
     return {...snapshot(next),created,ack:String(type)}
   }

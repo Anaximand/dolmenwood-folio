@@ -1,4 +1,4 @@
-name: Deploy Owlbear test extension
+name: Deploy Dolmenwood Folio
 on:
   push:
     branches: [main]

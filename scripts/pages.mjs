@@ -3,8 +3,8 @@ import {readFileSync,writeFileSync} from 'node:fs'
 export function pagesManifest(manifest,site){
   const root=new URL(site.replace(/\/+$/,'')+'/')
   const icon=new URL('icon.svg',root).href
-  return {...manifest,name:'Dolmenwood Folio (test)',icon,
-    description:'Test sheets stored in shared Owlbear room metadata. Use sample data only.',
+  return {...manifest,icon,
+    description:'Dolmenwood character sheets, inventory and travel. Sheets are stored in shared room metadata.',
     action:{...manifest.action,icon,popover:root.href}}
 }
 

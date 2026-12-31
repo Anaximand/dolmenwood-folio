@@ -53,7 +53,7 @@ function App({identity}:{identity:Identity}){
       }}>Resize</button>}
       <small>{identity.name} · {identity.role==='GM'?'GM':'Player'}</small>
     </div>
-    {pages&&<p className="danger">Test room · Anyone with room metadata access can read these sheets. Use sample data only.</p>}
+    {pages&&<p className="danger">Shared storage · Anyone with access to room metadata can read these sheets.</p>}
     {error&&<p role="alert" className="danger">{error}</p>}
     {sync&&r&&<>
       {sync.error&&<section role="alert">

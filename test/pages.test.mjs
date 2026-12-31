@@ -11,6 +11,8 @@ test('manifest keeps the project path for icons and the action',()=>{
   const original=JSON.parse(readFileSync('public/manifest.json','utf8'))
   for(const url of [base,base+'/']){
     const result=pagesManifest(original,url)
+    assert.equal(result.name,'Dolmenwood Folio')
+    assert.equal(result.action.title,result.name)
     assert.equal(result.action.popover,base+'/')
     assert.equal(result.action.icon,base+'/icon.svg')
     assert.equal(result.icon,result.action.icon)

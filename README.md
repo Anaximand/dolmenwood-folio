@@ -4,7 +4,7 @@ A self-hosted Owlbear Rodeo extension for trusted groups. Open the folio in a ro
 
 ## Test with GitHub Pages
 
-The included GitHub Actions workflow builds the static test version on pushes to `main`. GitHub runs the build, so you only need Git locally. The self-hosted version below uses SQLite and WebSockets separately.
+The included GitHub Actions workflow builds the static version on pushes to `main`. GitHub runs the build, so you only need Git locally. The self-hosted version below uses SQLite and WebSockets separately.
 
 **Use sample data in a test room.** The Pages version saves sheets in Owlbear's shared room metadata. Player and GM views are filtered in the interface. Anyone reading the underlying metadata can see all sheets. The entire room shares a 16 kB limit with other extensions. Use JSON export for backups and avoid simultaneous edits to the same sheet.
 
@@ -20,8 +20,8 @@ git remote add origin https://github.com/YOUR_USERNAME/dolmenwood-folio.git
 git push -u origin main
 ```
 
-4. Open **Actions → Deploy Owlbear test extension**. When the run turns green, copy the install link from its summary. The URL typically looks like `https://YOUR_USERNAME.github.io/dolmenwood-folio/manifest.json`.
-5. In your Owlbear profile choose **Add Extension**, paste the manifest link and enable **Dolmenwood Folio (test)** in a new room. Open the book icon to start. Try a second browser profile as a player. Only the GM sees all sheets in the UI.
+4. Open **Actions → Deploy Dolmenwood Folio**. When the run turns green, copy the install link from its summary. The URL typically looks like `https://YOUR_USERNAME.github.io/dolmenwood-folio/manifest.json`.
+5. In your Owlbear profile choose **Add Extension**, paste the manifest link and enable **Dolmenwood Folio** in a new room. Open the book icon to start. Try a second browser profile as a player. Only the GM sees all sheets in the UI.
 
 ## Run with Podman
 
