@@ -56,6 +56,8 @@ function App({identity}:{identity:Identity}){
     {pages&&<p className="danger">Shared storage · Anyone with access to room metadata can read these sheets.</p>}
     {error&&<p role="alert" className="danger">{error}</p>}
     {sync&&r&&<>
+      {r.usedBytes!==undefined&&<small>Room storage · {r.usedBytes.toLocaleString()} / 16,000 bytes including other extensions</small>}
+      {!!r.unreadable&&<p role="alert" className="danger">Unable to read {r.unreadable} saved sheet(s). Their data is unchanged.</p>}
       {sync.error&&<section role="alert">
         <p className="danger">{sync.error}</p>
         <button disabled={sync.busy} onClick={sync.discard}>Reload saved version</button>

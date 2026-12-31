@@ -21,7 +21,13 @@ git push -u origin main
 ```
 
 4. Open **Actions → Deploy Dolmenwood Folio**. When the run turns green, copy the install link from its summary. The URL typically looks like `https://YOUR_USERNAME.github.io/dolmenwood-folio/manifest.json`.
-5. In your Owlbear profile choose **Add Extension**, paste the manifest link and enable **Dolmenwood Folio** in a new room. Open the book icon to start. Try a second browser profile as a player. Only the GM sees all sheets in the UI.
+5. In your Owlbear profile choose **Add Extension**, paste the manifest link and enable **Dolmenwood Folio** in a new room. Open the spiral-carved standing stone icon to start. Try a second browser profile as a player. Only the GM sees all sheets in the UI.
+
+### Storage and upgrades
+
+The room storage counter estimates the UTF-8 size of all room metadata, including other extensions. Pages stores each character separately. It omits unchanged defaults, uses short inventory row IDs and applies lossless DEFLATE compression when it saves space. The amount saved depends on your items and notes. JSON exports remain readable.
+
+Before upgrading, export important sheets. Have the group refresh the extension after deployment. Older versions cannot display the compact format. Existing sheets stay readable in the new version and convert individually on their next edit. Characters, ownership and inventory order are preserved. Internal item IDs may change. The SQLite server continues to use ordinary JSON.
 
 ## Run with Podman
 

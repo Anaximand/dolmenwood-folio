@@ -31,7 +31,11 @@ export function Inventory({s,mode,edit}:Props){
     return update({items:s.items.map(i=>i.id===id?{...i,...patch}:i)})
   }
   function add(place:Place,category:Item['category']='Gear'){
-    const id=crypto.randomUUID()
+    const taken=new Set(s.items.map(i=>i.id))
+    if(undo)taken.add(undo.id)
+    let next=0
+    while(taken.has(next.toString(36)))next++
+    const id=next.toString(36)
     if(update({items:[...s.items,{id,name:category==='Gear'?'':category,place,category,qty:1,weight:0,slots:1,bundle:1,notes:''}]}))
       requestAnimationFrame(()=>document.getElementById('item-'+id)?.focus())
   }
